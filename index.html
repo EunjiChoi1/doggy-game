@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🐕 강아지 키우기 게임</title>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        * { 
+            font-family: 'Jua', sans-serif; 
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            overflow-x: hidden;
+        }
+        @keyframes bounce { 
+            0%, 100% { transform: translateY(0); } 
+            50% { transform: translateY(-10px); } 
+        }
+        @keyframes shake { 
+            0%, 100% { transform: translateX(0); } 
+            25% { transform: translateX(-5px); } 
+            75% { transform: translateX(5px); } 
+        }
+        @keyframes glow { 
+            0%, 100% { box-shadow: 0 0 20px rgba(255,215,0,0.6); } 
+            50% { box-shadow: 0 0 40px rgba(255,215,0,0.9); } 
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function DoggyMerge() {
+            const canvasRef = useRef(null);
+            const engineRef = useRef(null);
+            const worldRef = useRef(null);
+            const [matterLoaded, setMatterLoaded] = useState(true);
+            
+            const [score, setScore] = useState(0);
+            const [highScore, setHighScore] = useState(0);
+            const [coins, setCoins] = useState(1000);
+            const [gameOver, setGameOver] = useState(false);
+            const [almostOver, setAlmostOver] = useState(false);
+            const [nextDog, setNextDog] = useState(null);
+            const [aimPosition, setAimPosition] = useState(250);
+            const [canDrop, setCanDrop] = useState(true);
+            const [showPayment, setShowPayment] = useState(false);
+            
+            const dogLevels = [
+                { level: 1, emoji: '🦴', name: '뼈다귀', size: 30, fontSize: 50, points: 1 },
+                { level: 2, emoji: '🍖', name: '고기', size: 35, fontSize: 60, points: 2 },
+                { level: 3, emoji: '🐾', name: '발자국', size: 40, fontSize: 70, points: 5 },
+                { level: 4, emoji: '🐕', name: '꼬맹이', size: 46, fontSize: 82, points: 10 },
+                { level: 5, emoji: '🐶', name: '강아지', size: 53, fontSize: 95, points: 20 },
+                { level: 6, emoji: '🦮', name: '안내견', size: 61, fontSize: 110, points: 40 },
+                { level: 7, emoji: '🐕‍🦺', name: '대형견', size: 70, fontSize: 130, points: 80 },
+                { level: 8, emoji: '🐩', name: '초대형', size: 80, fontSize: 150, points: 160 },
+                { level: 9, emoji: '🐺', name: '늑대왕', size: 92, fontSize: 175, points: 320 }
+            ];
+
+            useEffect(() => {
+                if (!canvasRef.current) return;
+
+                const Matter = window.Matter;
+                const engine = Matter.Engine.create({ gravity: { x: 0, y: 1 } });
+                const canvas = canvasRef.current;
+                const width = 500;
+                const height = 600;
+                
+                canvas.width = width;
+                canvas.height = height;
+                
+                const render = Matter.Render.create({
+                    canvas: canvas,
+                    engine: engine,
+                    options: { width, height, wireframes: false, background: '#FFF9E6' }
+                });
+
+                Matter.Events.on(render, 'afterRender', () => {
+                    const ctx = render.context;
+                    Matter.Composite.allBodies(engine.world).forEach(body => {
+                        if (body.dogData) drawDog(ctx, body);
+                    });
+                });
+
+                const ground = Matter.Bodies.rectangle(width/2, height-10, width, 20, {
+                    isStatic: true, render: { fillStyle: '#D2B48C' }
+                });
+                const leftWall = Matter.Bodies.rectangle(10, height/2, 20, height, {
+                    isStatic: true, render: { fillStyle: '#D2B48C' }
+                });
+                const rightWall = Matter.Bodies.rectangle(width-10, height/2, 20, height, {
+                    isStatic: true, render: { fillStyle: '#D2B48C' }
+                });
+                const deadLine = Matter.Bodies.rectangle(width/2, 120, width-40, 2, {
+                    isStatic: true, isSensor: true, render: { fillStyle: '#FF0000', opacity: 0.5 }, label: 'deadLine'
+                });
+
+                Matter.World.add(engine.world, [ground, leftWall, rightWall, deadLine]);
+
+                Matter.Events.on(engine, 'collisionStart', (event) => {
+                    event.pairs.forEach(({ bodyA, bodyB }) => {
+                        if (bodyA.label === 'deadLine' || bodyB.label === 'deadLine') {
+                            const dog = bodyA.label === 'deadLine' ? bodyB : bodyA;
+                            if (dog.dogData && !dog.dogData.justDropped) {
+                                setTimeout(() => !gameOver && setAlmostOver(true), 2000);
+                            }
+                        }
+
+                        if (bodyA.dogData && bodyB.dogData && 
+                            bodyA.dogData.level === bodyB.dogData.level &&
+                            bodyA.dogData.level < 9 &&
+                            !bodyA.merged && !bodyB.merged) {
+                            
+                            bodyA.merged = bodyB.merged = true;
+                            const level = bodyA.dogData.level;
+                            const x = (bodyA.position.x + bodyB.position.x) / 2;
+                            const y = (bodyA.position.y + bodyB.position.y) / 2;
+
+                            setTimeout(() => {
+                                Matter.World.remove(engine.world, [bodyA, bodyB]);
+                                const newDog = createDog(Matter, x, y, dogLevels[level]);
+                                Matter.World.add(engine.world, newDog);
+                                setScore(s => s + dogLevels[level].points);
+                            }, 100);
+                        }
+                    });
+                });
+
+                Matter.Render.run(render);
+                const runner = Matter.Runner.create();
+                Matter.Runner.run(runner, engine);
+
+                engineRef.current = engine;
+                worldRef.current = engine.world;
+                generateNextDog();
+
+                return () => {
+                    Matter.Engine.clear(engine);
+                    Matter.Render.stop(render);
+                    Matter.Runner.stop(runner);
+                };
+            }, []);
+
+            const drawDog = (ctx, body) => {
+                const { position, angle, dogData } = body;
+                const { emoji, fontSize } = dogData;
+                
+                ctx.save();
+                ctx.translate(position.x, position.y);
+                ctx.rotate(angle);
+                ctx.font = `${fontSize}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(emoji, 0, 0);
+                ctx.restore();
+            };
+
+            const createDog = (Matter, x, y, dogData, justDropped = false) => {
+                const dog = Matter.Bodies.circle(x, y, dogData.size, {
+                    restitution: 0.4,
+                    friction: 0.3,
+                    render: { visible: false },
+                    label: 'dog'
+                });
+                dog.dogData = { ...dogData, justDropped };
+                dog.merged = false;
+                if (justDropped) setTimeout(() => dog.dogData.justDropped = false, 1000);
+                return dog;
+            };
+
+            const generateNextDog = () => {
+                setNextDog(dogLevels[Math.floor(Math.random() * 3)]);
+            };
+
+            const handleCanvasClick = () => {
+                if (!canDrop || gameOver || !nextDog) return;
+                const Matter = window.Matter;
+                Matter.World.add(worldRef.current, createDog(Matter, aimPosition, 80, nextDog, true));
+                setCanDrop(false);
+                setTimeout(() => {
+                    setCanDrop(true);
+                    generateNextDog();
+                }, 500);
+            };
+
+            const handleMouseMove = (e) => {
+                if (gameOver || !canDrop || !nextDog) return;
+                const rect = canvasRef.current.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                setAimPosition(Math.max(30 + nextDog.size, Math.min(x, 500 - 30 - nextDog.size)));
+            };
+
+            const clearOneLine = () => {
+                if (coins < 500) return alert('코인이 부족합니다!');
+                const Matter = window.Matter;
+                const dogs = Matter.Composite.allBodies(worldRef.current).filter(b => b.dogData);
+                dogs.sort((a, b) => b.position.y - a.position.y);
+                Matter.World.remove(worldRef.current, dogs.slice(0, Math.min(5, dogs.length)));
+                setCoins(coins - 500);
+                setAlmostOver(false);
+                setShowPayment(false);
+            };
+
+            const resetGame = () => {
+                const Matter = window.Matter;
+                const dogs = Matter.Composite.allBodies(worldRef.current).filter(b => b.dogData);
+                Matter.World.remove(worldRef.current, dogs);
+                setScore(0);
+                setGameOver(false);
+                setAlmostOver(false);
+                setCanDrop(true);
+                generateNextDog();
+            };
+
+            const endGame = () => {
+                setGameOver(true);
+                setHighScore(Math.max(highScore, score));
+                setCoins(coins + Math.floor(score / 10));
+            };
+
+            return (
+                <div style={{
+                    minHeight: '100vh',
+                    background: 'linear-gradient(135deg, #FFB347 0%, #FFCC33 50%, #FFB6C1 100%)',
+                    padding: '20px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                }}>
+                    <div style={{ maxWidth: '600px', width: '100%' }}>
+                        <div style={{
+                            background: 'rgba(255,255,255,0.9)',
+                            borderRadius: '30px',
+                            padding: '30px',
+                            marginBottom: '20px',
+                            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+                            border: '4px solid #FF8C00'
+                        }}>
+                            <h1 style={{
+                                fontSize: '48px',
+                                textAlign: 'center',
+                                color: '#FF8C00',
+                                marginBottom: '20px',
+                                fontWeight: 'bold'
+                            }}>
+                                🐕 강아지 키우기 🐕
+                            </h1>
+                            
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(3, 1fr)',
+                                gap: '15px',
+                                marginBottom: '20px'
+                            }}>
+                                <div style={{
+                                    background: 'linear-gradient(135deg, #FFD700, #FFA500)',
+                                    borderRadius: '15px',
+                                    padding: '15px',
+                                    color: 'white',
+                                    textAlign: 'center'
+                                }}>
+                                    <div style={{ fontSize: '12px', opacity: 0.9 }}>점수</div>
+                                    <div style={{ fontSize: '24px', fontWeight: 'bold' }}>{score}</div>
+                                </div>
+                                <div style={{
+                                    background: 'linear-gradient(135deg, #FF69B4, #FF1493)',
+                                    borderRadius: '15px',
+                                    padding: '15px',
+                                    color: 'white',
+                                    textAlign: 'center'
+                                }}>
+                                    <div style={{ fontSize: '12px', opacity: 0.9 }}>최고점</div>
+                                    <div style={{ fontSize: '24px', fontWeight: 'bold' }}>{highScore}</div>
+                                </div>
+                                <div style={{
+                                    background: 'linear-gradient(135deg, #9370DB, #8A2BE2)',
+                                    borderRadius: '15px',
+                                    padding: '15px',
+                                    color: 'white',
+                                    textAlign: 'center'
+                                }}>
+                                    <div style={{ fontSize: '12px', opacity: 0.9 }}>💰 코인</div>
+                                    <div style={{ fontSize: '24px', fontWeight: 'bold' }}>{coins}</div>
+                                </div>
+                            </div>
+
+                            <div style={{
+                                background: 'linear-gradient(135deg, #FFF9E6, #FFE5B4)',
+                                borderRadius: '20px',
+                                padding: '20px',
+                                border: '3px solid #FFD700',
+                                textAlign: 'center'
+                            }}>
+                                <div style={{ fontSize: '14px', color: '#FF8C00', marginBottom: '10px' }}>
+                                    ⭐ 목표: {dogLevels[8].emoji} {dogLevels[8].name} ⭐
+                                </div>
+                                <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#FF8C00' }}>
+                                    같은 것을 합쳐서 강아지로 진화!
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style={{ position: 'relative', background: 'white', borderRadius: '30px', boxShadow: '0 20px 60px rgba(0,0,0,0.3)', border: '4px solid #FF8C00', overflow: 'hidden' }}>
+                            {nextDog && canDrop && !gameOver && (
+                                <div style={{
+                                    position: 'absolute',
+                                    left: `${aimPosition}px`,
+                                    top: '50px',
+                                    transform: 'translate(-50%, -50%)',
+                                    animation: 'bounce 1s infinite',
+                                    fontSize: `${nextDog.fontSize}px`,
+                                    zIndex: 10,
+                                    pointerEvents: 'none'
+                                }}>
+                                    {nextDog.emoji}
+                                </div>
+                            )}
+
+                            {aimPosition && canDrop && !gameOver && (
+                                <div style={{
+                                    position: 'absolute',
+                                    left: `${aimPosition}px`,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: '2px',
+                                    background: 'repeating-linear-gradient(0deg, red, red 10px, transparent 10px, transparent 20px)',
+                                    pointerEvents: 'none',
+                                    zIndex: 5
+                                }} />
+                            )}
+
+                            <canvas
+                                ref={canvasRef}
+                                onClick={handleCanvasClick}
+                                onMouseMove={handleMouseMove}
+                                style={{ cursor: 'pointer', display: 'block' }}
+                            />
+
+                            {almostOver && !gameOver && (
+                                <div style={{
+                                    position: 'absolute',
+                                    inset: 0,
+                                    background: 'rgba(0,0,0,0.5)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    zIndex: 30
+                                }}>
+                                    <div style={{
+                                        background: 'white',
+                                        borderRadius: '30px',
+                                        padding: '40px',
+                                        textAlign: 'center',
+                                        boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+                                        border: '4px solid #FF0000',
+                                        maxWidth: '400px',
+                                        animation: 'shake 0.5s infinite'
+                                    }}>
+                                        <div style={{ fontSize: '60px', marginBottom: '20px' }}>⚠️</div>
+                                        <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#FF0000', marginBottom: '20px' }}>
+                                            거의 다 찼어요!
+                                        </div>
+                                        <div style={{ fontSize: '20px', color: '#666', marginBottom: '30px' }}>
+                                            한 줄 없앨까요?
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                                            <button
+                                                onClick={clearOneLine}
+                                                disabled={coins < 500}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '20px',
+                                                    borderRadius: '20px',
+                                                    fontSize: '20px',
+                                                    fontWeight: 'bold',
+                                                    border: 'none',
+                                                    cursor: coins >= 500 ? 'pointer' : 'not-allowed',
+                                                    background: coins >= 500 ? 'linear-gradient(135deg, #4CAF50, #45a049)' : '#ccc',
+                                                    color: 'white',
+                                                    animation: coins >= 500 ? 'glow 1s infinite' : 'none'
+                                                }}
+                                            >
+                                                💰 500코인으로 한 줄 삭제!
+                                            </button>
+                                            <button
+                                                onClick={() => { setShowPayment(true); setAlmostOver(false); }}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '20px',
+                                                    background: 'linear-gradient(135deg, #FFD700, #FFA500)',
+                                                    color: 'white',
+                                                    borderRadius: '20px',
+                                                    fontSize: '20px',
+                                                    fontWeight: 'bold',
+                                                    border: 'none',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                💳 코인 구매하기
+                                            </button>
+                                            <button
+                                                onClick={endGame}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '15px',
+                                                    background: '#FF0000',
+                                                    color: 'white',
+                                                    borderRadius: '20px',
+                                                    fontWeight: 'bold',
+                                                    border: 'none',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                게임 종료
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {gameOver && (
+                                <div style={{
+                                    position: 'absolute',
+                                    inset: 0,
+                                    background: 'rgba(0,0,0,0.7)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    zIndex: 30
+                                }}>
+                                    <div style={{
+                                        background: 'white',
+                                        borderRadius: '30px',
+                                        padding: '40px',
+                                        textAlign: 'center',
+                                        boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+                                        maxWidth: '400px'
+                                    }}>
+                                        <div style={{ fontSize: '60px', marginBottom: '20px' }}>😢</div>
+                                        <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#333', marginBottom: '20px' }}>
+                                            게임 오버!
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+                                            <div style={{ background: '#FFF9E6', borderRadius: '15px', padding: '20px' }}>
+                                                <div style={{ fontSize: '14px', color: '#666' }}>최종 점수</div>
+                                                <div style={{ fontSize: '40px', fontWeight: 'bold', color: '#FF8C00' }}>{score}</div>
+                                            </div>
+                                            <div style={{ background: '#F0E6FF', borderRadius: '15px', padding: '20px' }}>
+                                                <div style={{ fontSize: '14px', color: '#666' }}>획득 코인</div>
+                                                <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#9370DB' }}>
+                                                    +{Math.floor(score / 10)}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <button
+                                            onClick={resetGame}
+                                            style={{
+                                                width: '100%',
+                                                padding: '20px',
+                                                background: 'linear-gradient(135deg, #FF8C00, #FFB6C1)',
+                                                color: 'white',
+                                                borderRadius: '20px',
+                                                fontSize: '20px',
+                                                fontWeight: 'bold',
+                                                border: 'none',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            🔄 다시 시작
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div style={{
+                            background: 'rgba(255,255,255,0.9)',
+                            borderRadius: '30px',
+                            padding: '30px',
+                            marginTop: '20px',
+                            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+                            border: '4px solid #FF8C00'
+                        }}>
+                            <h3 style={{
+                                fontSize: '24px',
+                                fontWeight: 'bold',
+                                color: '#FF8C00',
+                                marginBottom: '15px',
+                                textAlign: 'center'
+                            }}>
+                                🐕 진화 단계 🐕
+                            </h3>
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(3, 1fr)',
+                                gap: '15px'
+                            }}>
+                                {dogLevels.map(dog => (
+                                    <div key={dog.level} style={{
+                                        background: 'linear-gradient(135deg, #FFF9E6, #FFE5B4)',
+                                        borderRadius: '15px',
+                                        padding: '15px',
+                                        textAlign: 'center',
+                                        border: '2px solid #FFD700'
+                                    }}>
+                                        <div style={{ fontSize: '36px', marginBottom: '10px' }}>{dog.emoji}</div>
+                                        <div style={{ fontSize: '12px', color: '#666', fontWeight: 'bold' }}>{dog.name}</div>
+                                    </div>
+                                ))}
+                            </div>
+                            <div style={{
+                                marginTop: '20px',
+                                background: '#FFE5B4',
+                                borderRadius: '15px',
+                                padding: '15px',
+                                textAlign: 'center',
+                                fontSize: '14px',
+                                color: '#FF8C00'
+                            }}>
+                                💡 뼈다귀부터 시작해서 늑대왕까지!
+                            </div>
+                        </div>
+
+                        {showPayment && (
+                            <div style={{
+                                position: 'fixed',
+                                inset: 0,
+                                background: 'rgba(0,0,0,0.7)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                zIndex: 50,
+                                padding: '20px'
+                            }}>
+                                <div style={{
+                                    background: 'white',
+                                    borderRadius: '30px',
+                                    padding: '40px',
+                                    maxWidth: '500px',
+                                    width: '100%',
+                                    boxShadow: '0 20px 60px rgba(0,0,0,0.3)'
+                                }}>
+                                    <div style={{ textAlign: 'center', marginBottom: '30px' }}>
+                                        <div style={{ fontSize: '60px', marginBottom: '20px' }}>💰</div>
+                                        <h2 style={{ fontSize: '32px', fontWeight: 'bold', color: '#FF8C00', marginBottom: '10px' }}>
+                                            코인 상점
+                                        </h2>
+                                        <p style={{ color: '#666' }}>게임을 계속하려면 코인이 필요해요!</p>
+                                    </div>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+                                        {[
+                                            { amount: 1000, price: '₩500', desc: '한 줄 2번 삭제' },
+                                            { amount: 3000, price: '₩1,200', desc: '한 줄 6번 (인기!)' },
+                                            { amount: 10000, price: '₩3,500', desc: '무제한 플레이!' }
+                                        ].map((item, i) => (
+                                            <div key={i} style={{
+                                                background: 'linear-gradient(135deg, #FFF9E6, #FFE5B4)',
+                                                borderRadius: '20px',
+                                                padding: '20px',
+                                                border: '3px solid #FFD700'
+                                            }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                    <div>
+                                                        <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#FF8C00' }}>
+                                                            {item.amount.toLocaleString()} 코인
+                                                        </div>
+                                                        <div style={{ fontSize: '14px', color: '#666' }}>{item.desc}</div>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => {
+                                                            setCoins(coins + item.amount);
+                                                            setShowPayment(false);
+                                                        }}
+                                                        style={{
+                                                            background: '#FF8C00',
+                                                            color: 'white',
+                                                            padding: '15px 30px',
+                                                            borderRadius: '15px',
+                                                            fontWeight: 'bold',
+                                                            border: 'none',
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        {item.price}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <button
+                                        onClick={() => setShowPayment(false)}
+                                        style={{
+                                            width: '100%',
+                                            padding: '15px',
+                                            background: '#ccc',
+                                            color: '#666',
+                                            borderRadius: '15px',
+                                            fontWeight: 'bold',
+                                            border: 'none',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        닫기
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<DoggyMerge />, document.getElementById('root'));
+    </script>
+</body>
+</html>
